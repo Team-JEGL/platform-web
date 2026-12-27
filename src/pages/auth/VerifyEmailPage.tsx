@@ -1,0 +1,79 @@
+import { useMutation } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { isNotConnected, verifyEmail } from '../../features/account/accountApi';
+import { useSession } from '../../features/session/useSession';
+import { ApiError } from '../../shared/api/client';
+import { errorMessage } from '../../shared/api/errorMessage';
+import { loginUrl } from '../../shared/api/loginUrl';
+import { useI18n } from '../../shared/i18n/context';
+import type { MessageKey } from '../../shared/i18n/messages';
+import { usePageTitle } from '../../shared/ui/usePageTitle';
+
+function verifyError(error: unknown): MessageKey {
+  if (isNotConnected(error)) return 'verify.notConnected';
+  if (error instanceof ApiError && error.status === 400) return 'verify.invalid';
+  return errorMessage(error);
+}
+
+/**
+ * Opened from the email link. The one-time token leaves the address bar at once and is sent only
+ * when the user presses the button, so link scanners that open the page do not use it up.
+ */
+export function VerifyEmailPage() {
+  const { t } = useI18n();
+  usePageTitle(t('verify.title'));
+  const { userId } = useSession();
+  const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '');
+  const verification = useMutation({ mutationFn: () => verifyEmail(token) });
+
+  useEffect(() => {
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+  }, []);
+
+  if (verification.isSuccess) {
+    return (
+      <section className="message" role="status">
+        <h1>{t('verify.done')}</h1>
+        <p>{t('verify.doneBody')}</p>
+        <a className="button primary" href={loginUrl('/')}>
+          {t('nav.login')}
+        </a>
+      </section>
+    );
+  }
+  const usable = token.length >= 16 && token.length <= 128;
+  return (
+    <section className="form-page">
+      <h1>{t('verify.title')}</h1>
+      {userId ? (
+        <p role="alert">{t('verify.loggedIn')}</p>
+      ) : !usable ? (
+        <p role="alert">{t('verify.missing')}</p>
+      ) : (
+        <>
+          <p>{t('verify.lead')}</p>
+          {verification.isError && (
+            <p className="field-error" role="alert">
+              {t(verifyError(verification.error))}
+            </p>
+          )}
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={verification.isPending}
+              onClick={() => verification.mutate()}
+            >
+              {t(verification.isPending ? 'verify.submitting' : 'verify.submit')}
+            </button>
+            {verification.isError && (
+              <a className="button" href={loginUrl('/')}>
+                {t('nav.login')}
+              </a>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
