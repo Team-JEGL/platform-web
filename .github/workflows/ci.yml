@@ -42,6 +42,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Playwright smoke tests
         run: npm run test:e2e
+      - name: Nginx header and log tests
+        run: npm run test:e2e:nginx
 
   secrets:
     name: Secret scan
