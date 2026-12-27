@@ -86,7 +86,7 @@ npm run test:e2e
 - 모든 API는 같은 출처의 `web-bff` 쿠키 세션(`credentials: 'same-origin'`)으로 호출합니다.
 - 읽기는 병렬로 보냅니다. `503`을 받은 읽기만 `Retry-After`를 지켜 최대 3회까지 시도합니다.
 - 쓰기는 한 번에 하나씩 보내고 `X-CSRF-Token`을 붙입니다. 5xx나 응답 유실 뒤에는 자동으로 다시 보내지 않습니다. CSRF 토큰이 오래됐을 때만 같은 사용자인지 확인하고 한 번 다시 보냅니다.
-- 로그아웃은 세션을 다시 조회해 종료를 확인한 뒤에 완료로 표시합니다. `auth-service`가 `id_token_hint` 없는 요청을 거절하므로 응답의 `redirectTo`로는 이동하지 않습니다. 인증 서버의 로그인 상태는 남을 수 있습니다.
+- 로그아웃은 `web-bff`가 `200`으로 응답하고 다시 조회한 세션도 익명일 때만 완료로 표시합니다. 세션은 끝났지만 `503 BFF_LOGOUT_INCOMPLETE` 등으로 `200`을 받지 못했다면 캐시를 지우고 인증 서버의 로그인 상태가 남을 수 있다고 안내합니다. 세션이 살아 있으면 실패로 표시합니다. 응답의 `redirectTo`로는 이동하지 않습니다.
 - 이 저장소는 공개 저장소입니다. 비밀값, 비공개 기획·캐릭터 정보, 숨은 배지·칭호 관련 자료는 커밋하지 않습니다.
 
 ## 배포 산출물
@@ -108,6 +108,7 @@ npm run build
 BFF_JAR=/path/to/web-bff.jar npm run test:e2e:bff
 # 가입 중계가 있는 web-bff라면
 BFF_JAR=/path/to/web-bff.jar BFF_RELAYS_REGISTRATION=true npm run test:e2e:bff
+# 로그아웃할 때 인증 서버 세션도 끝내는 web-bff라면 BFF_ENDS_AUTH_SESSION=true도 추가
 ```
 
 ## 라이선스

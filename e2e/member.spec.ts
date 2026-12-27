@@ -131,6 +131,76 @@ test('logout is not reported while the session is still alive', async ({ page })
   await expect(page.getByRole('heading', { level: 1 })).toContainText('반갑습니다');
 });
 
+for (const { locale, menu, logout, warning, success } of [
+  {
+    locale: 'ko-KR',
+    menu: '계정 메뉴',
+    logout: '로그아웃',
+    warning: '인증 서버에는 로그인 상태가 남아 있을 수 있습니다',
+    success: '로그아웃했습니다.',
+  },
+  {
+    locale: 'en-US',
+    menu: 'Account menu',
+    logout: 'Log out',
+    warning: 'your login may still be active on the authentication server',
+    success: 'You are logged out.',
+  },
+]) {
+  test(`an incomplete logout warns instead of reporting success (${locale})`, async ({ page }) => {
+    const bff = await mockBff(page, {
+      member: true,
+      overrides: {
+        'POST /api/v1/auth/logout': (route) => {
+          bff.member = false;
+          return route.fulfill(problem(503, 'BFF_LOGOUT_INCOMPLETE'));
+        },
+      },
+    });
+    bff.profile.preferences.locale = locale;
+    await page.goto('/me');
+    await page.getByRole('button', { name: menu }).click();
+    await page.getByRole('button', { name: logout }).click();
+    await expect(page.getByRole('alert')).toContainText(warning);
+    await expect(page).toHaveURL('/');
+    await expect(page.getByText(success)).toHaveCount(0);
+    await expect(page.getByText('테스트사용자')).toHaveCount(0);
+    expect(bff.calls.filter((call) => call === 'POST /api/v1/auth/logout')).toHaveLength(1);
+
+    // Re-reading the anonymous session does not turn the warning into a success.
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText(warning);
+    await expect(page.getByText(success)).toHaveCount(0);
+  });
+}
+
+test('an outage during logout keeps the user logged in and allows another try', async ({
+  page,
+}) => {
+  let down = true;
+  const bff = await mockBff(page, {
+    member: true,
+    overrides: {
+      'POST /api/v1/auth/logout': (route) => {
+        if (down) return route.fulfill(problem(503, 'DEPENDENCY_UNAVAILABLE'));
+        bff.member = false;
+        return route.fulfill(json(200, { redirectTo: 'x' }));
+      },
+    },
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '계정 메뉴' }).click();
+  await page.getByRole('button', { name: '로그아웃' }).click();
+  await expect(page.getByRole('alert')).toContainText('아직 로그인된 상태일 수 있으니');
+  await expect(page.getByText('인증 서버')).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('반갑습니다');
+
+  down = false;
+  await page.getByRole('button', { name: '로그아웃' }).click();
+  await expect(page.getByRole('status')).toContainText('로그아웃했습니다.');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('an expired session returns the user to a login prompt', async ({ page }) => {
   const bff = await mockBff(page, { member: true });
   await page.goto('/explore');

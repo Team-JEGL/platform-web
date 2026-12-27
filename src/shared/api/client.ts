@@ -25,6 +25,8 @@ export const INVALID_RESPONSE = 'CLIENT_INVALID_RESPONSE';
 /** The cookie now belongs to someone else (or no one), so the pending write was not sent again. */
 export const SESSION_CHANGED = 'CLIENT_SESSION_CHANGED';
 export const LOGOUT_UNCONFIRMED = 'CLIENT_LOGOUT_UNCONFIRMED';
+/** From web-bff: its own session is gone, but auth-service did not confirm ending the login. */
+export const LOGOUT_INCOMPLETE = 'BFF_LOGOUT_INCOMPLETE';
 
 export interface ApiResult<T> {
   status: number;

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, LOGOUT_UNCONFIRMED } from '../../shared/api/client';
+import { api, ApiError, LOGOUT_INCOMPLETE, LOGOUT_UNCONFIRMED } from '../../shared/api/client';
 import type { SessionState } from '../../shared/api/types';
 
 export const SESSION_KEY = ['session'];
@@ -17,29 +17,50 @@ export function useSession() {
   return { ...query, userId: query.data?.authenticated ? query.data.user?.userId : undefined };
 }
 
-export function useLogout(onDone: () => void) {
+/**
+ * `complete`: web-bff confirmed that auth-service ended its session too.
+ * `incomplete`: this site's session is gone, but the auth-service one may still be alive.
+ */
+export type LogoutOutcome = 'complete' | 'incomplete';
+
+const isIncomplete = (error: unknown) =>
+  error instanceof ApiError && error.code === LOGOUT_INCOMPLETE;
+const isUserData = (query: { queryKey: readonly unknown[] }) =>
+  query.queryKey[0] !== SESSION_KEY[0];
+
+export function useLogout(onDone: (outcome: LogoutOutcome) => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<SessionState> => {
-      let failure: unknown = new ApiError(200, LOGOUT_UNCONFIRMED);
+    mutationFn: async (): Promise<{ outcome: LogoutOutcome; session?: SessionState }> => {
+      let failure: unknown;
       try {
+        // `redirectTo` is not followed: the app shows its own landing page and notice instead.
         await api.write('/api/v1/auth/logout', { method: 'POST' });
       } catch (error) {
         failure = error;
       }
-      // The session itself decides the outcome: a failed or lost response may still have ended it,
-      // and a successful one is not reported as a logout while the session is alive.
-      const session = await api.getSession();
-      if (session.authenticated) throw failure;
-      return session;
+      let session: SessionState;
+      try {
+        session = await api.getSession();
+      } catch (error) {
+        // web-bff drops its own session before it answers this code, so no re-read is needed.
+        if (isIncomplete(failure)) return { outcome: 'incomplete' };
+        throw error;
+      }
+      if (session.authenticated) throw failure ?? new ApiError(200, LOGOUT_UNCONFIRMED);
+      // An anonymous session says nothing about auth-service; only a successful answer does.
+      return { outcome: failure === undefined ? 'complete' : 'incomplete', session };
     },
-    // `redirectTo` is not followed: auth-service rejects it without an id_token_hint, which web-bff
-    // deliberately never exposes, so following it would strand the user on an error page.
-    onSuccess: (session) => {
-      client.setQueryData(SESSION_KEY, session);
-      client.removeQueries({ predicate: (query) => query.queryKey[0] !== SESSION_KEY[0] });
-      onDone();
+    onSuccess: ({ outcome, session }) => {
+      if (session) client.setQueryData(SESSION_KEY, session);
+      else void client.resetQueries({ queryKey: SESSION_KEY });
+      client.removeQueries({ predicate: isUserData });
+      onDone(outcome);
     },
-    onError: () => client.invalidateQueries({ queryKey: SESSION_KEY }),
+    onError: (error) => {
+      // Someone logged in again meanwhile: drop the old data and load what the new session sees.
+      if (isIncomplete(error)) void client.resetQueries({ predicate: isUserData });
+      void client.invalidateQueries({ queryKey: SESSION_KEY });
+    },
   });
 }

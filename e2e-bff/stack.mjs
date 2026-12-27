@@ -17,9 +17,9 @@ const ISSUER = `http://127.0.0.1:${PORT.issuer}`;
 const USER = '01a22161-fe80-7000-8000-00000000a001';
 const CONTENT = '01a22161-fe80-7000-8000-00000000c001';
 const VERIFY_TOKEN = 'integration-only-verification-token-000000';
-const AUDIENCES = ['user-service', 'content-service'];
+const AUDIENCES = ['auth-service', 'user-service', 'content-service'];
 const SCOPES =
-  'openid user.profile:read user.profile:write content.catalog:read content.catalog:write';
+  'openid user.profile:read user.profile:write content.catalog:read content.catalog:write auth.session:manage';
 const dir = mkdtempSync(join(tmpdir(), 'platform-web-bff-'));
 const run = `platform-web-bff-${process.pid}`;
 
@@ -33,6 +33,7 @@ const jwk = (kid) => {
   };
 };
 const issuerKey = jwk('issuer');
+const uuid7 = () => randomUUID().replace(/^.{14}./, '01a22161-fe80-7');
 const now = () => Math.floor(Date.now() / 1000);
 function sign(claims) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -61,7 +62,15 @@ const problem = (res, status, code, instance) =>
   });
 
 const codes = new Map();
-const state = { empty: false, revision: 1, registrations: [], nickname: '통합사용자', bio: null };
+const state = {
+  logoutFails: false,
+  endedSessions: 0,
+  empty: false,
+  revision: 1,
+  registrations: [],
+  nickname: '통합사용자',
+  bio: null,
+};
 const preferences = { locale: 'ko-KR', timeZone: 'Asia/Seoul', appearanceMode: 'SYSTEM' };
 
 const issuer = createServer(async (req, res) => {
@@ -85,7 +94,7 @@ const issuer = createServer(async (req, res) => {
       return send(res, 200, { keys: [issuerKey.open] });
     case 'GET /authorize': {
       const code = randomUUID();
-      codes.set(code, { nonce: url.searchParams.get('nonce'), sid: randomUUID() });
+      codes.set(code, { nonce: url.searchParams.get('nonce'), sid: uuid7() });
       const next = new URL(url.searchParams.get('redirect_uri'));
       next.searchParams.set('state', url.searchParams.get('state'));
       const denied = new URL(next);
@@ -142,6 +151,16 @@ const issuer = createServer(async (req, res) => {
       }
       return send(res, 204);
   }
+  if (req.method === 'DELETE' && url.pathname.startsWith('/api/v1/sessions/')) {
+    const token = req.headers.authorization?.split('.')[1] ?? '';
+    const { sid } = JSON.parse(Buffer.from(token, 'base64url').toString() || '{}');
+    if (!sid || url.pathname !== `/api/v1/sessions/${sid}`) {
+      return problem(res, 404, 'AUTH_SESSION_NOT_FOUND', url.pathname);
+    }
+    if (state.logoutFails) return problem(res, 503, 'DEPENDENCY_UNAVAILABLE', url.pathname);
+    state.endedSessions += 1;
+    return send(res, 204);
+  }
   return send(res, 400, { error: 'invalid_request' });
 });
 
@@ -175,6 +194,11 @@ const services = createServer(async (req, res) => {
     state.empty = url.searchParams.get('value') === 'true';
     return send(res, 200, {});
   }
+  if (url.pathname === '/test/logout-fails') {
+    state.logoutFails = url.searchParams.get('value') === 'true';
+    return send(res, 200, {});
+  }
+  if (url.pathname === '/test/ended-sessions') return send(res, 200, state.endedSessions);
   if (url.pathname === '/test/registrations') return send(res, 200, state.registrations);
   if (!req.headers.authorization?.startsWith('Bearer ')) {
     return problem(res, 401, 'AUTH_REQUIRED', url.pathname);

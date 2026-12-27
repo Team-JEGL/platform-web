@@ -88,7 +88,7 @@ function Menu() {
   const [openedAt, setOpenedAt] = useState(pathname);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const logout = useLogout(() => navigate('/', { replace: true, state: { loggedOut: true } }));
+  const logout = useLogout((logout) => navigate('/', { replace: true, state: { logout } }));
 
   if (open && openedAt !== pathname) setOpen(false);
 

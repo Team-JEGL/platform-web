@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 const SERVICES = 'http://127.0.0.1:19200';
 const VERIFY_TOKEN = 'integration-only-verification-token-000000';
 const relaysRegistration = process.env.BFF_RELAYS_REGISTRATION === 'true';
+const endsAuthSession = process.env.BFF_ENDS_AUTH_SESSION === 'true';
 
 async function logIn(page: Page, from = '/') {
   await page.goto(from);
@@ -48,12 +49,37 @@ test('login returns to the page, content loads, profile saves, logout ends the s
   await page.getByRole('button', { name: '계정 메뉴' }).click();
   await page.getByRole('button', { name: '로그아웃' }).click();
   await expect(page.getByText('로그아웃했습니다.')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const ended = await (await page.request.get(`${SERVICES}/test/ended-sessions`)).json();
+  expect(ended).toBe(endsAuthSession ? 1 : 0);
   const session = await (await page.request.get('/api/v1/session')).json();
   expect(session).toMatchObject({ authenticated: false, user: null });
   expect((await page.request.get('/api/v1/me/profile')).status()).toBe(401);
 
   await context.addCookies([cookie!]);
   expect((await page.request.get('/api/v1/me/profile')).status()).toBe(401);
+});
+
+test('a logout that auth-service does not confirm is not reported as done', async ({
+  page,
+  request,
+}) => {
+  test.skip(!endsAuthSession, 'This web-bff does not end the auth-service session.');
+  await request.get(`${SERVICES}/test/logout-fails?value=true`);
+  try {
+    await logIn(page, '/me');
+    await page.getByRole('button', { name: '계정 메뉴' }).click();
+    const answer = page.waitForResponse('**/api/v1/auth/logout');
+    await page.getByRole('button', { name: '로그아웃' }).click();
+    expect((await answer).status()).toBe(503);
+    expect(await (await answer).json()).toMatchObject({ code: 'BFF_LOGOUT_INCOMPLETE' });
+    await expect(page.getByRole('alert')).toContainText('인증 서버에는 로그인 상태가 남아');
+    await expect(page.getByText('로그아웃했습니다.')).toHaveCount(0);
+    const session = await (await page.request.get('/api/v1/session')).json();
+    expect(session).toMatchObject({ authenticated: false, user: null });
+  } finally {
+    await request.get(`${SERVICES}/test/logout-fails?value=false`);
+  }
 });
 
 test('an empty catalog is explained', async ({ page, request }) => {

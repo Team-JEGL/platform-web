@@ -547,6 +547,12 @@ label {
   color: var(--on-brand);
 }
 
+.notice.warning {
+  border: 1px solid var(--danger);
+  background: transparent;
+  color: var(--danger);
+}
+
 .loading {
   display: grid;
   gap: 0.75rem;

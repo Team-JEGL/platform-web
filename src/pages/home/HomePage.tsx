@@ -3,7 +3,7 @@ import { ContentList } from '../../features/content/ContentList';
 import { SearchForm } from '../../features/content/SearchForm';
 import { categoryName, useCategories, useContents } from '../../features/content/contentQueries';
 import { useMyProfile } from '../../features/profile/profileQueries';
-import { useSession } from '../../features/session/useSession';
+import { useSession, type LogoutOutcome } from '../../features/session/useSession';
 import { useI18n } from '../../shared/i18n/context';
 import { ErrorState, Loading, LoginLink, Message } from '../../shared/ui/states';
 import { usePageTitle } from '../../shared/ui/usePageTitle';
@@ -19,12 +19,17 @@ export function HomePage() {
 function Landing() {
   const { t } = useI18n();
   const session = useSession();
-  const loggedOut = (useLocation().state as { loggedOut?: boolean } | null)?.loggedOut === true;
+  const logout = (useLocation().state as { logout?: LogoutOutcome } | null)?.logout;
   return (
     <>
-      {loggedOut && (
+      {logout === 'complete' && (
         <p className="notice" role="status">
           {t('home.loggedOut')}
+        </p>
+      )}
+      {logout === 'incomplete' && (
+        <p className="notice warning" role="alert">
+          {t('home.logoutIncomplete')}
         </p>
       )}
       <section className="hero">

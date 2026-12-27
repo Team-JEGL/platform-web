@@ -72,6 +72,8 @@ const ko = {
   'home.more': '전체 보기',
   'home.categories': '분류로 찾기',
   'home.loggedOut': '로그아웃했습니다. 공용 기기라면 브라우저 창도 모두 닫아 주세요.',
+  'home.logoutIncomplete':
+    '로그아웃을 끝까지 확인하지 못했습니다. 이 사이트의 로그인은 해제됐지만 인증 서버에는 로그인 상태가 남아 있을 수 있습니다. 공용 기기라면 이 브라우저의 쿠키를 삭제하고 창을 모두 닫아 주세요.',
   'explore.title': '콘텐츠 탐색',
   'explore.category': '분류',
   'explore.allCategories': '모든 분류',
@@ -236,6 +238,8 @@ const en: Record<MessageKey, string> = {
   'home.more': 'See all',
   'home.categories': 'Browse by category',
   'home.loggedOut': 'You are logged out. On a shared device, close all browser windows too.',
+  'home.logoutIncomplete':
+    'We could not confirm that the logout finished. This site no longer has you logged in, but your login may still be active on the authentication server. On a shared device, delete this browser’s cookies and close all its windows.',
   'explore.title': 'Explore content',
   'explore.category': 'Category',
   'explore.allCategories': 'All categories',
