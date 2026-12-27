@@ -114,7 +114,7 @@ test('sign-up and verification never claim success while unrouted', async ({ pag
 
 for (const path of ['/verify', '/verify-email']) {
   test(`${path} hides the token and sends it only on request`, async ({ page }) => {
-    const token = 'abc_DEF-0123456789012345678901234567890123';
+    const token = 't'.repeat(43);
     const sent: unknown[] = [];
     await mockBff(page, {
       overrides: {
