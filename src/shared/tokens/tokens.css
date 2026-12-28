@@ -1,0 +1,34 @@
+/*
+ * Brand colors are the GDS values recorded in the team's design documents. The neutral, text and
+ * status colors are provisional until the GDS variables can be exported.
+ */
+:root {
+  color-scheme: light dark;
+
+  --brand-primary: #a3c3eb;
+  --brand-secondary: #b8b5d9;
+  --brand-accent: #eeeea9;
+  --on-brand: #14233b;
+
+  --background: light-dark(#f6f8fc, #12161f);
+  --surface: light-dark(#ffffff, #1b2130);
+  --surface-hover: light-dark(#eaf0f9, #252d3f);
+  --hero: light-dark(#dde9f8, #1f2a40);
+  --text: light-dark(#1b2436, #e9edf6);
+  --text-muted: light-dark(#536079, #aab4c8);
+  --link: light-dark(#27568f, #a3c3eb);
+  --border: light-dark(#d3dbe8, #343d52);
+  --control-border: light-dark(#7a879e, #75819a);
+  --danger: light-dark(#b3261e, #ffb4ab);
+
+  --radius: 12px;
+  --content-width: 1120px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
