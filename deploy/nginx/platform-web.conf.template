@@ -8,13 +8,38 @@ map $uri $web_cache_control {
     ~^/assets/ "public, max-age=31536000, immutable";
 }
 
+# The login callback (code, state) and the email link (token) carry one-time secrets in their query
+# strings. These maps keep them out of the access log, also when nginx refuses a request before it
+# picks a location. $uri has no query; it is empty when the request line itself was refused.
+map $uri $logged_request {
+    default $request;
+    ""      "-";
+    "~*^/(api/v1/auth/callback|verify(-email)?)/*$" "$request_method $uri $server_protocol";
+}
+
+# Drops the Referer of a callback request, which is the issuer's page, and any that is itself one
+# of the URLs above.
+map "$uri $http_referer" $logged_referer {
+    default $http_referer;
+    "~*^/api/v1/auth/callback/* " "-";
+    "~*/(api/v1/auth/callback|verify(-email)?)/*\?" "-";
+}
+
+# The image's "main" format with the two values above.
+log_format platform_web '$remote_addr - $remote_user [$time_local] "$logged_request" '
+                        '$status $body_bytes_sent "$logged_referer" '
+                        '"$http_user_agent" "$http_x_forwarded_for"';
+
 server {
     listen 8080;
     server_tokens off;
     absolute_redirect off;
     root /usr/share/nginx/html;
+    access_log /var/log/nginx/access.log platform_web;
 
     set $referrer_policy "same-origin";
+    # A request refused before this "set" runs would log a warning that quotes its request line.
+    uninitialized_variable_warn off;
 
     gzip on;
     gzip_types text/css text/javascript application/javascript;
@@ -32,6 +57,16 @@ server {
     location /api/ {
         client_max_body_size 64k;
         proxy_pass ${BFF_UPSTREAM};
+
+        # Nested, so that it inherits the proxy settings below. The error log always quotes the full
+        # request line, so it is off here; the access log still shows a failed upstream as 502 or
+        # 504. An error page stays on this URL, so its requests must not send it as a Referer.
+        location ~* ^/api/v1/auth/callback/*$ {
+            error_log /dev/null emerg;
+            set $referrer_policy "no-referrer";
+            proxy_pass ${BFF_UPSTREAM};
+        }
+
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -44,12 +79,13 @@ server {
         try_files $uri =404;
     }
 
-    # The email link carries a one-time token in its query string. Keep it out of this log, and out
+    # The email link carries a one-time token in its query string. Keep it out of the logs, and out
     # of the Referer that asset and API requests would otherwise bring to this log and web-bff.
     # The router ignores letter case and a trailing slash, so this does too. A variable is used
     # because an add_header here would drop every inherited one.
     location ~* ^/verify(-email)?/?$ {
         access_log off;
+        error_log /dev/null emerg;
         set $referrer_policy "no-referrer";
         try_files /index.html =404;
     }

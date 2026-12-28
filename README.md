@@ -89,7 +89,8 @@ npm run test:e2e
 - 읽기는 병렬로 보냅니다. `503`을 받은 읽기만 `Retry-After`를 지켜 최대 3회까지 시도합니다.
 - 쓰기는 한 번에 하나씩 보내고 `X-CSRF-Token`을 붙입니다. 5xx나 응답 유실 뒤에는 자동으로 다시 보내지 않습니다. CSRF 토큰이 오래됐을 때만 같은 사용자인지 확인하고 한 번 다시 보냅니다.
 - 로그아웃은 `web-bff`가 `200`으로 응답하고 다시 조회한 세션도 익명일 때만 완료로 표시합니다. 세션은 끝났지만 `503 BFF_LOGOUT_INCOMPLETE` 등으로 `200`을 받지 못했다면 캐시를 지우고 인증 서버의 로그인 상태가 남을 수 있다고 안내합니다. 세션이 살아 있으면 실패로 표시합니다. 응답의 `redirectTo`로는 이동하지 않습니다.
-- 메일 인증 링크의 토큰은 주소창에서 바로 지웁니다. nginx 템플릿은 인증 페이지에만 `Referrer-Policy: no-referrer`를 보내고 접근 로그를 끕니다. 나머지 페이지는 `same-origin`입니다.
+- 메일 인증 링크의 토큰은 주소창과 라우터 상태에서 바로 지웁니다. 로그인 링크의 `returnTo`는 `src/shared/api/loginUrl.ts`에서만 만들며, 로그인·인증 페이지에서는 항상 `/`입니다.
+- nginx 템플릿은 인증 페이지의 접근 로그를 끄고, 로그인 콜백(`/api/v1/auth/callback`)은 쿼리 없이 기록합니다. nginx 오류 로그는 요청 줄 전체를 남기므로 두 경로에서는 끕니다. 콜백의 업스트림 장애는 접근 로그의 `502`·`504`로 확인합니다. 두 경로는 `Referrer-Policy: no-referrer`, 나머지는 `same-origin`입니다.
 - 이 저장소는 공개 저장소입니다. 비밀값, 비공개 기획·캐릭터 정보, 숨은 배지·칭호 관련 자료는 커밋하지 않습니다.
 
 ## 배포 산출물
@@ -102,11 +103,11 @@ npm run test:e2e
 
 사용자가 접속하는 HTTPS 주소가 `BFF_BROWSER_ORIGIN`과 정확히 같아야 로그인과 쓰기가 동작합니다. `auth-service`의 `verification-page`는 `<BFF_BROWSER_ORIGIN>/verify`로 설정합니다.
 
-이 nginx 앞에서 TLS를 끝내는 프록시나 CDN도 `/verify`와 `/verify-email`의 쿼리 문자열을 로그에 남기지 않도록 따로 설정해야 합니다.
+이 nginx 앞에서 TLS를 끝내는 프록시나 CDN도 `/verify`, `/verify-email`, `/api/v1/auth/callback`의 쿼리 문자열을 로그에 남기지 않도록 따로 설정해야 합니다.
 
 ## nginx 템플릿 테스트
 
-`npm run build` 뒤에 `npm run test:e2e:nginx`를 실행합니다. Docker로 nginx를 띄워 보안 헤더와, 인증 토큰이 Referer와 로그에 남지 않는지 확인합니다. CI에서도 실행합니다.
+`npm run build` 뒤에 `npm run test:e2e:nginx`를 실행합니다. Docker로 nginx를 띄워 보안 헤더와, 인증 토큰과 로그인 콜백의 `code`·`state`가 링크, Referer, 로그에 남지 않는지 확인합니다. CI에서도 실행합니다.
 
 ## 실제 web-bff 연동 테스트
 

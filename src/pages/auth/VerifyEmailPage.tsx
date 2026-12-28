@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { isNotConnected, verifyEmail } from '../../features/account/accountApi';
 import { useSession } from '../../features/session/useSession';
 import { ApiError } from '../../shared/api/client';
@@ -16,19 +17,23 @@ function verifyError(error: unknown): MessageKey {
 }
 
 /**
- * Opened from the email link. The one-time token leaves the address bar at once and is sent only
- * when the user presses the button, so link scanners that open the page do not use it up.
+ * Opened from the email link. The one-time token leaves the address bar and the router at once and
+ * is sent only when the user presses the button, so link scanners that open the page do not use it
+ * up.
  */
 export function VerifyEmailPage() {
   const { t } = useI18n();
   usePageTitle(t('verify.title'));
   const { userId } = useSession();
-  const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '');
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const [token] = useState(() => new URLSearchParams(search).get('token') ?? '');
   const verification = useMutation({ mutationFn: () => verifyEmail(token) });
 
   useEffect(() => {
-    window.history.replaceState(window.history.state, '', window.location.pathname);
-  }, []);
+    // Going through the router matters: history.replaceState would leave the token in useLocation.
+    if (search || hash) void navigate({ pathname, search: '', hash: '' }, { replace: true });
+  }, [navigate, pathname, search, hash]);
 
   if (verification.isSuccess) {
     return (

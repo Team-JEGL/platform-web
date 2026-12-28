@@ -131,12 +131,15 @@ for (const path of ['/verify', '/verify-email']) {
     await expect(button).toBeVisible();
     expect(new URL(page.url()).search).toBe('');
     expect(sent).toEqual([]);
+    const headerLogin = page.getByRole('banner').getByRole('link', { name: '로그인' });
+    await expect(headerLogin).toHaveAttribute('href', '/api/v1/auth/login?returnTo=%2F');
 
     await button.click();
     await expect(page.getByRole('alert')).toContainText('만료되었거나 이미 사용되었습니다');
     await button.click();
     await expect(page.getByRole('heading', { name: '이메일을 인증했습니다' })).toBeVisible();
     expect(sent).toEqual([{ token }, { token }]);
+    await expect(headerLogin).toHaveAttribute('href', '/api/v1/auth/login?returnTo=%2F');
   });
 }
 

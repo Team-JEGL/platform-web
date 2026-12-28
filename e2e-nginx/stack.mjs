@@ -1,31 +1,47 @@
 // dist/ behind the deploy nginx template in Docker, with a stub in place of web-bff.
-// GET /test/seen on the stub returns what nginx logged and what it forwarded.
+// GET /test/seen on the control port returns what nginx logged and what it forwarded;
+// GET /test/bff?up=false stops the stub, so that nginx cannot reach its upstream.
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const PORT = { web: 19480, bff: 19481 };
+const PORT = { web: 19480, bff: 19481, control: 19482 };
 const container = `platform-web-nginx-${process.pid}`;
 const dir = mkdtempSync(join(tmpdir(), 'platform-web-nginx-'));
 let log = '';
 const forwarded = [];
 
-const bff = createServer((req, res) => {
-  const send = (status, body) => {
-    res.writeHead(status, { 'Content-Type': 'application/json' });
-    res.end(body && JSON.stringify(body));
-  };
-  req.resume();
-  if (req.url === '/test/seen') return send(200, { log, forwarded });
+const send = (res, status, body) => {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(body && JSON.stringify(body));
+};
+const bff = createServer(async (req, res) => {
   const { method, url, headers } = req;
   forwarded.push({ method, url, headers });
+  let body = '';
+  for await (const chunk of req) body += chunk;
   if (url === '/api/v1/session') {
-    return send(200, { authenticated: false, csrfToken: 'csrf', user: null });
+    return send(res, 200, { authenticated: false, csrfToken: 'csrf', user: null });
   }
-  if (url === '/api/v1/email-verifications') return send(204);
-  return send(404, { code: 'NOT_FOUND' });
+  if (url === '/api/v1/email-verifications') {
+    if (!JSON.parse(body).token.includes('-rejected-')) return send(res, 204);
+    return send(res, 400, { code: 'AUTH_VERIFICATION_TOKEN_INVALID' });
+  }
+  if (url.startsWith('/api/v1/auth/callback?')) return send(res, 200, {});
+  return send(res, 404, { code: 'NOT_FOUND' });
+});
+const control = createServer((req, res) => {
+  if (req.url === '/test/seen') return send(res, 200, { log, forwarded });
+  if (req.url === '/test/bff?up=true') {
+    return bff.listen(PORT.bff, '127.0.0.1', () => send(res, 200, {}));
+  }
+  if (req.url === '/test/bff?up=false') {
+    bff.close(() => send(res, 200, {}));
+    return bff.closeAllConnections();
+  }
+  return send(res, 404, {});
 });
 
 function stop() {
@@ -47,6 +63,7 @@ writeFileSync(
   template.replace('listen 8080;', `listen 127.0.0.1:${PORT.web};`),
 );
 bff.listen(PORT.bff, '127.0.0.1');
+control.listen(PORT.control, '127.0.0.1');
 const nginx = spawn('docker', [
   ...['run', '--rm', '--name', container, '--network', 'host'],
   ...['-e', `BFF_UPSTREAM=http://127.0.0.1:${PORT.bff}`],
