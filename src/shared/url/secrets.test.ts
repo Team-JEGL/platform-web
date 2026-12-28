@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { pathVariants, secretSuffix } from '../../../e2e/support/pathVariants';
+import { searchTexts } from '../../../e2e/support/searchTexts';
 import { loginUrl } from '../api/loginUrl';
 import { forgetEmailToken, guardAddress, peekEmailToken, withoutSecrets } from './secrets';
 
@@ -46,6 +47,14 @@ it.each([
   ['/explore?code=x&state=x', '/explore'],
   ['/explore#/verify?token=x', '/explore'],
   ['/explore#x', '/explore'],
+  // `returnTo` holds an address, so the names inside it count, however deep they are.
+  ['/login?returnTo=%2Fexplore%3Fquery%3Da%26token%3Dx&error=y', '/login?error=y'],
+  ['/login?return%54o=/explore?a=1%26code=x', '/login'],
+  ['/login?returnTo=%252Fexplore%253Ftoken%253Dx', '/login'],
+  ['/login?returnTo=%2Fverify%3Btoken%3Dx', '/login'],
+  ['/login?returnTo=%2F%23token%3Dx', '/login'],
+  ['/login?returnTo=%2Flogin%3FreturnTo%3D%252F%253Fstate%253Dx', '/login'],
+  ['/explore?query=code%3D1&code=x&tag=token%3D1', '/explore?query=code%3D1&tag=token%3D1'],
   ['/verify;token=x', '/verify'],
   ['/verify%3Ftoken=x', '/verify'],
   ['/verify%253Ftoken%253Dx', '/verify'],
@@ -56,6 +65,24 @@ it.each([
   '/explore?query=%ff%zz&barcode=1&estate=2',
   '/contents/a%20b?page=2',
 ])('keeps %j', (url) => expect(withoutSecrets(url)).toBe(url));
+
+it.each(searchTexts)('keeps %j as a search, a tag, a filter and a return address', (text) => {
+  for (const name of ['query', 'tag', 'categoryKey', 'other']) {
+    const url = `/explore?${new URLSearchParams({ [name]: text, page: '2' })}`;
+    expect(withoutSecrets(url)).toBe(url);
+    expect(new URL(loginUrl(url), 'http://x').searchParams.get('returnTo')).toBe(url);
+    const login = loginUrl(url);
+    expect(withoutSecrets(login)).toBe(login);
+    open(url);
+    guardAddress();
+    expect(place()).toBe(url);
+  }
+});
+
+it('keeps a search typed into the address bar without encoding', () => {
+  const url = '/explore?query=a;code=1?token=x&page=2';
+  expect(withoutSecrets(url)).toBe(url);
+});
 
 it('drops the token from a return address on an ordinary page', () => {
   expect(loginUrl('/explore?query=a&token=x')).toBe(loginUrl('/explore?query=a'));

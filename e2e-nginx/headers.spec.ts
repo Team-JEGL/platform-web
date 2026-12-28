@@ -158,13 +158,13 @@ test('an unreachable web-bff leaves no callback query in either log', async ({ r
     const response = await request.get(`${callback}?${callbackQuery(id)}`);
     expect(response.status()).toBe(502);
     expect(response.headers()).toMatchObject(securityHeaders('no-referrer'));
-    expect((await request.get(`/api/v1/session?${other}`)).status()).toBe(502);
+    expect((await request.get(`/api/v1/contents/${other}`)).status()).toBe(502);
   } finally {
     expect((await request.get(`${CONTROL}/bff?up=true`)).ok()).toBe(true);
   }
   const { log } = await seen(request);
   // Shows that the check below would see a leak in the error log.
-  expect(log).toMatch(new RegExp(`connect\\(\\) failed [^\\n]*/api/v1/session\\?${other}`));
+  expect(log).toMatch(new RegExp(`connect\\(\\) failed [^\\n]*/api/v1/contents/${other}`));
   expect(log).toContain(`"GET ${callback} HTTP/1.1" 502 `);
   expect(log).not.toContain(id);
 });

@@ -1,6 +1,7 @@
 // dist/ behind the deploy nginx template in Docker, with a stub in place of web-bff.
 // GET /test/seen on the control port returns what nginx logged and what it forwarded;
-// GET /test/bff?up=false stops the stub, so that nginx cannot reach its upstream.
+// GET /test/bff?up=false stops the stub, so that nginx cannot reach its upstream, and
+// GET /test/bff?answers=false leaves requests unanswered until nginx gives up.
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -11,6 +12,7 @@ const PORT = { web: 19480, bff: 19481, control: 19482 };
 const container = `platform-web-nginx-${process.pid}`;
 const dir = mkdtempSync(join(tmpdir(), 'platform-web-nginx-'));
 let log = '';
+let answers = true;
 const forwarded = [];
 
 const send = (res, status, body) => {
@@ -22,6 +24,7 @@ const bff = createServer(async (req, res) => {
   forwarded.push({ method, url, headers });
   let body = '';
   for await (const chunk of req) body += chunk;
+  if (!answers) return;
   if (url === '/api/v1/session') {
     return send(res, 200, { authenticated: false, csrfToken: 'csrf', user: null });
   }
@@ -40,6 +43,10 @@ const control = createServer((req, res) => {
   if (req.url === '/test/bff?up=false') {
     bff.close(() => send(res, 200, {}));
     return bff.closeAllConnections();
+  }
+  if (req.url.startsWith('/test/bff?answers=')) {
+    answers = req.url.endsWith('=true');
+    return send(res, 200, {});
   }
   return send(res, 404, {});
 });
@@ -60,7 +67,9 @@ chmodSync(dir, 0o755);
 const template = readFileSync('deploy/nginx/platform-web.conf.template', 'utf8');
 writeFileSync(
   join(dir, 'web.conf.template'),
-  template.replace('listen 8080;', `listen 127.0.0.1:${PORT.web};`),
+  template
+    .replace('listen 8080;', `listen 127.0.0.1:${PORT.web};`)
+    .replace('proxy_read_timeout 30s;', 'proxy_read_timeout 1s;'),
 );
 bff.listen(PORT.bff, '127.0.0.1');
 control.listen(PORT.control, '127.0.0.1');

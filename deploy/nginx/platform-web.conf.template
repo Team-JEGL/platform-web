@@ -22,11 +22,19 @@ map $http_referer $logged_referer {
     "~^(?<plain_referer>https?://[A-Za-z0-9.:-]+(?![^/?#])[A-Za-z0-9/._~-]*)" $plain_referer;
 }
 
-# The image's "main" format with the two values above, then the upstream status and the times.
-log_format platform_web '$remote_addr - $remote_user [$time_local] '
+# A client can send any text here, so only the addresses at the end are kept. That is the part that
+# the proxies in front of this server add.
+map $http_x_forwarded_for $logged_forwarded_for {
+    default "-";
+    "~(?:^|, ?)(?<plain_addresses>(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|(?=[0-9A-Fa-f]*:)[0-9A-Fa-f:.]{2,45})(?:, ?(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|(?=[0-9A-Fa-f]*:)[0-9A-Fa-f:.]{2,45}))*)$" $plain_addresses;
+}
+
+# The image's "main" format with the values above and without the Basic user name, then the
+# upstream status and the times.
+log_format platform_web '$remote_addr - - [$time_local] '
                         '"$request_method $logged_path $server_protocol" '
                         '$status $body_bytes_sent "$logged_referer" '
-                        '"$http_user_agent" "$http_x_forwarded_for" '
+                        '"$http_user_agent" "$logged_forwarded_for" '
                         '$upstream_status $request_time $upstream_response_time';
 
 server {
@@ -74,20 +82,22 @@ server {
             proxy_pass ${BFF_UPSTREAM};
         }
 
-        # The routes this app calls, none of which takes a secret in its URL, keep their error log.
-        # A route missing here only loses that detail. A Referer that the access log would shorten
-        # sends the request on without it.
-        location ~ ^/api/v1/(session|registrations|email-verifications|categories|auth/log(in|out)|(contents|me)(/[A-Za-z0-9-]+)*)$ {
-            error_page 418 = @api_without_error_log;
-            if ($logged_referer != $http_referer) {
+        # The routes this app calls keep their error log, but only for a request whose URL and
+        # Referer the access log shows whole, so never with a query. The log is turned on after
+        # that check, because nginx refuses a large body before it. A route missing here only
+        # loses the detail; src/shared/api/nginxRoutes.test.ts compares this list with the app.
+        location ~ ^/api/v1/(session|registrations|email-verifications|categories|auth/log(in|out)|(contents|me|profiles)(/[A-Za-z0-9-]+)*)$ {
+            error_page 418 = @api_with_error_log;
+            set $sent "$request_uri $http_referer";
+            if ($sent = "$logged_path $logged_referer") {
                 return 418;
             }
-            error_log /var/log/nginx/error.log notice;
             proxy_pass ${BFF_UPSTREAM};
         }
     }
 
-    location @api_without_error_log {
+    location @api_with_error_log {
+        error_log /var/log/nginx/error.log notice;
         proxy_pass ${BFF_UPSTREAM};
     }
 

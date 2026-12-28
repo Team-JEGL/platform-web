@@ -60,6 +60,20 @@ test('login returns to the page, content loads, profile saves, logout ends the s
   expect((await page.request.get('/api/v1/me/profile')).status()).toBe(401);
 });
 
+test('a search that looks like a secret survives a real login and a reload', async ({ page }) => {
+  for (const text of ['HTTP code=404', 'a&code=1', '?token=x', '100% a+b']) {
+    await page.context().clearCookies();
+    const address = `/explore?${new URLSearchParams({ query: text })}`;
+    await logIn(page, address);
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      await expect(page.getByRole('searchbox')).toHaveValue(text);
+      const { pathname, search } = new URL(page.url());
+      expect(pathname + search).toBe(address);
+    }
+  }
+});
+
 test('a logout that auth-service does not confirm is not reported as done', async ({
   page,
   request,

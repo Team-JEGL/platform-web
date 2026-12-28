@@ -108,6 +108,106 @@ test('an API failure stays visible in both logs', async ({ request }) => {
   expect(log).toMatch(/"GET \/api\/v1\/categories HTTP\/1.1" 502 \d+ "[^"]+\/explore" .* 502 /);
 });
 
+for (const { failure, control, status, detail } of [
+  { failure: 'is down', control: 'up', status: 502, detail: 'connect\\(\\) failed' },
+  { failure: 'does not answer', control: 'answers', status: 504, detail: 'upstream timed out' },
+]) {
+  test(`when web-bff ${failure}, only a request without a query gets an error log entry`, async ({
+    request,
+  }) => {
+    const secret = newSecret();
+    const id = randomUUID();
+    const queries = [
+      `/api/v1/session?code=${secret}&state=${secret}`,
+      `/api/v1/session?any-name=${secret}`,
+      `/api/v1/session?${secret}`,
+      `/api/v1/me/profile?x=${secret}`,
+      `/api/v1/profiles/${id}/image?v=${secret}`,
+      // nginx resolves this to a listed route, but quotes it as it was sent.
+      `/x;token=${secret}/../api/v1/session`,
+    ];
+    expect((await request.get(`${CONTROL}/bff?${control}=false`)).ok()).toBe(true);
+    try {
+      const plain = [`contents/${id}`, `profiles/${id}/image`].map((path) => `/api/v1/${path}`);
+      const urls = [...queries, ...plain];
+      const statuses = await Promise.all(urls.map((url) => raw(`GET ${url} HTTP/1.1`)));
+      expect.soft(statuses).toEqual(urls.map(() => status));
+      const [quiet, detailed] = await Promise.all([
+        request.get(`/api/v1/session?x=${secret}`),
+        request.get('/api/v1/session'),
+      ]);
+      for (const answer of [quiet, detailed]) {
+        expect(answer.status()).toBe(status);
+        expect(answer.headers()).toMatchObject({
+          'content-security-policy': expect.stringContaining("default-src 'self'"),
+          'referrer-policy': 'same-origin',
+          'x-content-type-options': 'nosniff',
+        });
+      }
+    } finally {
+      expect((await request.get(`${CONTROL}/bff?${control}=true`)).ok()).toBe(true);
+    }
+    const { log, forwarded } = await seen(request);
+    expect(log.split('\n').filter((line) => line.includes(secret))).toEqual([]);
+    for (const path of [`contents/${id}`, `profiles/${id}/image`]) {
+      expect(log).toMatch(new RegExp(`${detail}[^\\n]*"GET /api/v1/${path} `));
+    }
+    expect(log).toMatch(
+      new RegExp(`"GET /api/v1/session HTTP/1.1" ${status} .* ${status} \\d+\\.\\d+ \\d+\\.\\d+`),
+    );
+    if (control === 'answers') {
+      expect(forwarded.map(({ url }) => url)).toEqual(
+        expect.arrayContaining(queries.filter((url) => url.startsWith('/api/'))),
+      );
+    }
+  });
+}
+
+test('a body that is too large is refused without an error log entry for the query', async ({
+  request,
+}) => {
+  const secret = newSecret();
+  const path = '/api/v1/email-verifications';
+  const data = 'a'.repeat(65_537);
+  expect((await request.post(`${path}?token=${secret}`, { data })).status()).toBe(413);
+  const headers = { Referer: `${ORIGIN}/verify?token=${secret}` };
+  expect((await request.post(path, { data, headers })).status()).toBe(413);
+  const { log } = await seen(request);
+  expect(log).toContain(`"POST ${path} HTTP/1.1" 413 `);
+  expect(log).not.toContain(secret);
+});
+
+test('the access log takes only addresses from X-Forwarded-For and no user name', async ({
+  request,
+}) => {
+  const secret = newSecret();
+  const path = () => `/api/v1/contents/${randomUUID()}`;
+  const basic = Buffer.from(`${secret}:x`).toString('base64');
+  const cases = [
+    ['192.0.2.1', '192.0.2.1'],
+    ['192.0.2.1, 2001:db8::1,::ffff:192.0.2.7', '192.0.2.1, 2001:db8::1,::ffff:192.0.2.7'],
+    // A proxy adds what it saw at the end, so that part survives whatever the client sent.
+    [`${secret}, 192.0.2.1`, '192.0.2.1'],
+    [`192.0.2.1, ${secret}`, '-'],
+    [secret, '-'],
+    ['deadbeef', '-'],
+    ['192.0.2.1" 200 "', '-'],
+  ].map(([sent, logged]) => ({ sent, logged, path: path() }));
+  for (const { sent, path } of cases) {
+    const headers = { 'X-Forwarded-For': sent, Authorization: `Basic ${basic}` };
+    expect(await raw(`GET ${path} HTTP/1.1`, headers)).toBe(404);
+  }
+  const { log, forwarded } = await seen(request);
+  for (const { sent, logged, path } of cases) {
+    const line = log.split('\n').find((entry) => entry.includes(path))!;
+    expect.soft(line).toMatch(/^127\.0\.0\.1 - - \[/);
+    expect.soft(/" "([^"]*)" 404 [\d.]+ [\d.]+$/.exec(line)?.[1], sent).toBe(logged);
+    const call = forwarded.find(({ url }) => url === path)!;
+    expect(call.headers['x-forwarded-for']).toBe(`${sent}, 127.0.0.1`);
+  }
+  expect(log).not.toContain(secret);
+});
+
 test('web-bff gets the same request with and without a Referer that is not logged', async ({
   request,
 }) => {

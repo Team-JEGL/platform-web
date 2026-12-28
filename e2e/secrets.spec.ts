@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { mockBff } from './support/mockBff';
 import { callbackVariants, secretSuffix, verifyVariants } from './support/pathVariants';
+import { searchTexts } from './support/searchTexts';
 
 /** Opens app pages from the server even below /api/v1/, which mockBff would answer itself. */
 async function openAsApp(page: Page) {
@@ -106,3 +107,50 @@ test('ordinary queries and the skip link stay as they are', async ({ page, baseU
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   expect(page.url()).toBe(url);
 });
+
+for (const text of searchTexts) {
+  test(`the search ${text} survives a reload, a shared address and a login`, async ({ page }) => {
+    const searches: (string | null)[] = [];
+    page.on('request', (r) => {
+      const { pathname, searchParams } = new URL(r.url());
+      if (pathname === '/api/v1/contents') searches.push(searchParams.get('query'));
+    });
+    const bff = await mockBff(page, {
+      member: true,
+      overrides: {
+        'GET /api/v1/auth/login': (route, request) => {
+          bff.member = true;
+          const location = new URL(request.url()).searchParams.get('returnTo')!;
+          return route.fulfill({ status: 302, headers: { location } });
+        },
+      },
+    });
+    const box = page.getByRole('searchbox');
+    const shown = async () => {
+      await expect(box).toHaveValue(text);
+      await expect(page.getByRole('main').getByRole('link', { name: /테스트 작품/ })).toBeVisible();
+      expect(new URL(page.url()).searchParams.get('query')).toBe(text);
+      await expect.poll(() => searches.at(-1)).toBe(text);
+      searches.length = 0;
+    };
+
+    await page.goto('/explore');
+    await box.fill(text);
+    await box.press('Enter');
+    await expect.poll(() => new URL(page.url()).searchParams.get('query')).toBe(text);
+    await shown();
+    await page.reload();
+    await shown();
+
+    const shared = page.url();
+    await page.goto('about:blank');
+    await page.goto(shared);
+    await shown();
+
+    bff.member = false;
+    await page.goto(shared);
+    await page.getByRole('main').getByRole('link', { name: '로그인', exact: true }).click();
+    await shown();
+    expect(page.url()).toBe(shared);
+  });
+}

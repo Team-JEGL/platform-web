@@ -5,6 +5,10 @@ export const VERIFY_PATHS = ['/verify', '/verify-email'];
 
 /** `token` from the email link, `code` and `state` from a login callback. */
 const SECRET = /(?:^|[?&#;/\s])(?:[\w.-]*token|code|state)\s*(?:\[[^\]]*\])?\s*=/i;
+/** What people type or pick on the explore page. It may read like anything, even "code=404". */
+const FREE_TEXT = ['query', 'tag', 'categoryKey', 'sort'];
+/** Parameters whose value is an address with parameters of its own. */
+const ADDRESSES = ['returnTo', 'next'];
 
 /** The router matches decoded paths. Unlike decodeURIComponent, this accepts any byte. */
 export function decodeBytes(text: string): string {
@@ -23,14 +27,32 @@ function hasSecret(text: string): boolean {
   }
 }
 
+const splitUrl = (url: string) => /^([^?#]*)(?:\?([^#]*))?(#.*)?$/s.exec(url)!.slice(1);
+
+/** Goes by the name of a query parameter. Its value counts only where it is an address. */
+function isSecretParameter(parameter: string): boolean {
+  const [name] = parameter.split('=', 1);
+  if (hasSecret(`${name}=`)) return true;
+  const plainName = decodeBytes(name);
+  if (FREE_TEXT.includes(plainName)) return false;
+  if (ADDRESSES.includes(plainName)) {
+    const [path, query = '', hash = ''] = splitUrl(
+      decodeBytes(parameter.slice(name.length + 1).replaceAll('+', ' ')),
+    );
+    return hasSecret(path + hash) || query.split('&').some(isSecretParameter);
+  }
+  // Some servers also separate parameters with ";".
+  return parameter.split(';').some((part) => hasSecret(`${part.split('=', 1)[0]}=`));
+}
+
 /**
  * Drops secret parameters from a path with an optional query and hash, whatever the path is. Other
- * query parameters stay as they were. The app has no fragment but the skip link's, so any other
- * one goes.
+ * query parameters stay as they were, whatever their value looks like. The app has no fragment but
+ * the skip link's, so any other one goes.
  */
 export function withoutSecrets(url: string): string {
-  const [, path, query = '', hash] = /^([^?#]*)(?:\?([^#]*))?(#.*)?$/s.exec(url)!;
-  const kept = query.split('&').filter((parameter) => !hasSecret(parameter));
+  const [path, query = '', hash] = splitUrl(url);
+  const kept = query.split('&').filter((parameter) => !isSecretParameter(parameter));
   return (
     (hasSecret(path) ? path.replace(/[^\w/.~-].*$/s, '') : path) +
     (kept.join('&') && `?${kept.join('&')}`) +
