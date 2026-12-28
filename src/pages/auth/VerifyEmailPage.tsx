@@ -8,6 +8,7 @@ import { errorMessage } from '../../shared/api/errorMessage';
 import { loginUrl } from '../../shared/api/loginUrl';
 import { useI18n } from '../../shared/i18n/context';
 import type { MessageKey } from '../../shared/i18n/messages';
+import { forgetEmailToken, peekEmailToken } from '../../shared/url/secrets';
 import { usePageTitle } from '../../shared/ui/usePageTitle';
 
 function verifyError(error: unknown): MessageKey {
@@ -17,9 +18,9 @@ function verifyError(error: unknown): MessageKey {
 }
 
 /**
- * Opened from the email link. The one-time token leaves the address bar and the router at once and
- * is sent only when the user presses the button, so link scanners that open the page do not use it
- * up.
+ * Opened from the email link. `guardAddress` has already moved the one-time token from the address
+ * to memory; a navigation inside the app may still bring one in the router's location. It is sent
+ * only when the user presses the button, so link scanners that open the page do not use it up.
  */
 export function VerifyEmailPage() {
   const { t } = useI18n();
@@ -27,8 +28,11 @@ export function VerifyEmailPage() {
   const { userId } = useSession();
   const { pathname, search, hash } = useLocation();
   const navigate = useNavigate();
-  const [token] = useState(() => new URLSearchParams(search).get('token') ?? '');
+  const [token] = useState(() => new URLSearchParams(search).get('token') ?? peekEmailToken());
   const verification = useMutation({ mutationFn: () => verifyEmail(token) });
+
+  // From here on only this page has the token, so opening the page again does not bring it back.
+  useEffect(forgetEmailToken, []);
 
   useEffect(() => {
     // Going through the router matters: history.replaceState would leave the token in useLocation.

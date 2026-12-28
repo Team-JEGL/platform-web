@@ -12,6 +12,7 @@ import { HomePage } from '../pages/home/HomePage';
 import { MyProfilePage } from '../pages/profile/MyProfilePage';
 import { api } from '../shared/api/client';
 import { useI18n } from '../shared/i18n/context';
+import { VERIFY_PATHS } from '../shared/url/secrets';
 import { ErrorBoundary } from '../shared/ui/ErrorBoundary';
 import { NotFound } from '../shared/ui/states';
 import { usePageTitle } from '../shared/ui/usePageTitle';
@@ -65,8 +66,9 @@ export function App() {
                 <Route path="/me" element={<MyProfilePage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/signup" element={<SignupPage />} />
-                <Route path="/verify" element={<VerifyEmailPage />} />
-                <Route path="/verify-email" element={<VerifyEmailPage />} />
+                {VERIFY_PATHS.map((path) => (
+                  <Route key={path} path={path} element={<VerifyEmailPage />} />
+                ))}
                 <Route path="*" element={<UnknownPage />} />
               </Routes>
             </AppShell>

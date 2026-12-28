@@ -1,26 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-
-const CONTROL = 'http://127.0.0.1:19482/test';
-
-interface Seen {
-  log: string;
-  forwarded: { method: string; url: string; headers: Record<string, string> }[];
-}
-
-/** Everything nginx logged and forwarded so far. The marker proves the log has caught up. */
-async function seen(request: APIRequestContext): Promise<Seen> {
-  const marker = `/assets/${randomUUID()}`;
-  await request.get(marker);
-  let result: Seen | undefined;
-  await expect
-    .poll(async () => {
-      result = (await (await request.get(`${CONTROL}/seen`)).json()) as Seen;
-      return result.log;
-    })
-    .toContain(marker);
-  return result!;
-}
+import { expect, test, type Page } from '@playwright/test';
+import { CONTROL, seen } from './support';
 
 const securityHeaders = (referrerPolicy: string) => ({
   'content-security-policy':
@@ -129,7 +109,8 @@ for (const path of verifyPaths) {
       }
 
       const { log, forwarded } = await seen(request);
-      expect(log).toContain('"GET /api/v1/auth/login?returnTo=%2F ');
+      expect(log).toContain('"GET /api/v1/auth/login HTTP/1.1" ');
+      expect(forwarded.map(({ url }) => url)).toContain('/api/v1/auth/login?returnTo=%2F');
       expect(log).not.toContain(token);
       expect(JSON.stringify(forwarded)).not.toContain(token);
     });
@@ -214,9 +195,11 @@ test('other pages fall back to the app and keep the same-origin policy', async (
     'cache-control': 'no-cache',
   });
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  // Shows that the checks above would see a leaked Referer.
+  // Shows that the checks above would see a leaked Referer: web-bff gets it whole, and the log has
+  // the same Referer without its query.
   const { log, forwarded } = await seen(request);
-  expect(log).toMatch(new RegExp(`"GET /assets/[^"]+" 200 [^\\n]*${query}`));
+  expect(log).toMatch(/"GET \/assets\/[^"]+" 200 \d+ "http:\/\/127\.0\.0\.1:19480\/explore" /);
+  expect(log).not.toContain(query);
   expect(JSON.stringify(forwarded)).toContain(query);
 });
 

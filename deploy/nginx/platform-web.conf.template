@@ -8,27 +8,26 @@ map $uri $web_cache_control {
     ~^/assets/ "public, max-age=31536000, immutable";
 }
 
-# The login callback (code, state) and the email link (token) carry one-time secrets in their query
-# strings. These maps keep them out of the access log, also when nginx refuses a request before it
-# picks a location. $uri has no query; it is empty when the request line itself was refused.
-map $uri $logged_request {
-    default $request;
-    ""      "-";
-    "~*^/(api/v1/auth/callback|verify(-email)?)/*$" "$request_method $uri $server_protocol";
+# One-time secrets (code, state, token) arrive in URLs, and a mistyped or re-encoded path still
+# carries them. So no log rule asks which path it is: the access log keeps only the plain start of
+# every path and Referer, and cuts at the first other character, such as "?", "#", ";" or "%".
+# $request_uri is what the client sent, also after an internal redirect, and is empty when the
+# request line was refused.
+map $request_uri $logged_path {
+    default "-";
+    "~^(?<plain_path>[A-Za-z0-9/._~-]+)" $plain_path;
+}
+map $http_referer $logged_referer {
+    default "";
+    "~^(?<plain_referer>https?://[A-Za-z0-9.:-]+(?![^/?#])[A-Za-z0-9/._~-]*)" $plain_referer;
 }
 
-# Drops the Referer of a callback request, which is the issuer's page, and any that is itself one
-# of the URLs above.
-map "$uri $http_referer" $logged_referer {
-    default $http_referer;
-    "~*^/api/v1/auth/callback/* " "-";
-    "~*/(api/v1/auth/callback|verify(-email)?)/*\?" "-";
-}
-
-# The image's "main" format with the two values above.
-log_format platform_web '$remote_addr - $remote_user [$time_local] "$logged_request" '
+# The image's "main" format with the two values above, then the upstream status and the times.
+log_format platform_web '$remote_addr - $remote_user [$time_local] '
+                        '"$request_method $logged_path $server_protocol" '
                         '$status $body_bytes_sent "$logged_referer" '
-                        '"$http_user_agent" "$http_x_forwarded_for"';
+                        '"$http_user_agent" "$http_x_forwarded_for" '
+                        '$upstream_status $request_time $upstream_response_time';
 
 server {
     listen 8080;
@@ -36,6 +35,9 @@ server {
     absolute_redirect off;
     root /usr/share/nginx/html;
     access_log /var/log/nginx/access.log platform_web;
+    # An error log entry always quotes the full request line and Referer, and nginx cannot shorten
+    # it. It is off unless a location below turns it on; the access log still shows every failure.
+    error_log /dev/null emerg;
 
     set $referrer_policy "same-origin";
     # A request refused before this "set" runs would log a warning that quotes its request line.
@@ -54,38 +56,55 @@ server {
         return 404;
     }
 
-    location /api/ {
-        client_max_body_size 64k;
+    # Inherited by every proxying location below.
+    client_max_body_size 64k;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 30s;
+
+    location ^~ /api/ {
         proxy_pass ${BFF_UPSTREAM};
 
-        # Nested, so that it inherits the proxy settings below. The error log always quotes the full
-        # request line, so it is off here; the access log still shows a failed upstream as 502 or
-        # 504. An error page stays on this URL, so its requests must not send it as a Referer.
+        # An error page stays on this URL, so its requests must not send it as a Referer.
         location ~* ^/api/v1/auth/callback/*$ {
-            error_log /dev/null emerg;
             set $referrer_policy "no-referrer";
             proxy_pass ${BFF_UPSTREAM};
         }
 
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_connect_timeout 3s;
-        proxy_read_timeout 30s;
+        # The routes this app calls, none of which takes a secret in its URL, keep their error log.
+        # A route missing here only loses that detail. A Referer that the access log would shorten
+        # sends the request on without it.
+        location ~ ^/api/v1/(session|registrations|email-verifications|categories|auth/log(in|out)|(contents|me)(/[A-Za-z0-9-]+)*)$ {
+            error_page 418 = @api_without_error_log;
+            if ($logged_referer != $http_referer) {
+                return 418;
+            }
+            error_log /var/log/nginx/error.log notice;
+            proxy_pass ${BFF_UPSTREAM};
+        }
+    }
+
+    location @api_without_error_log {
+        proxy_pass ${BFF_UPSTREAM};
+    }
+
+    # web-bff knows no other letter case. Without this the app would answer 200 for such a URL.
+    location ~* ^/api/ {
+        return 404;
     }
 
     location /assets/ {
         try_files $uri =404;
     }
 
-    # The email link carries a one-time token in its query string. Keep it out of the logs, and out
-    # of the Referer that asset and API requests would otherwise bring to this log and web-bff.
-    # The router ignores letter case and a trailing slash, so this does too. A variable is used
-    # because an add_header here would drop every inherited one.
+    # The email link carries a one-time token in its query string. Keep it out of the Referer that
+    # asset and API requests would otherwise bring to web-bff. The router ignores letter case and a
+    # trailing slash, so this does too. A variable is used because an add_header here would drop
+    # every inherited one.
     location ~* ^/verify(-email)?/?$ {
-        access_log off;
-        error_log /dev/null emerg;
         set $referrer_policy "no-referrer";
         try_files /index.html =404;
     }
