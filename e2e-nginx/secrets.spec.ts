@@ -208,6 +208,99 @@ test('the access log takes only addresses from X-Forwarded-For and no user name'
   expect(log).not.toContain(secret);
 });
 
+test('the access log takes only valid IP addresses from X-Forwarded-For', async ({ request }) => {
+  const valid = [
+    ...['0.0.0.0', '192.0.2.1', '198.51.100.249', '255.255.255.255'],
+    ...['2001:db8:0:1:2:3:4:5', '2001:DB8::1', '2001:db8::', '::1', '::', '1:2:3:4:5:6:7::'],
+    ...['::2:3:4:5:6:7:8', '1:2:3::5:6:7:8', '::ffff:192.0.2.7', '::192.0.2.7'],
+    ...['64:ff9b::192.0.2.7', '1:2:3:4:5:6:192.0.2.7', '1:2:3:4:5::192.0.2.7'],
+  ];
+  const invalid = [
+    // Numbers out of range, and IPv4 that is too short, too long or has a leading zero.
+    ...['999.999.999.999', '256.0.2.1', '192.0.2.256', '192.0.2.1000', '192.0.2.01'],
+    ...['192.0.2', '192.0.2.', '192.0.2.1.1', '192.0.2.1.'],
+    // Too few or too many groups, a long group, and more than one "::".
+    ...['dead:beef', 'dead:', ':beef', 'a:b', '1:2:3:4:5:6:7', '1:2:3:4:5:6:7:8:9'],
+    ...['1:2:3:4::5:6:7:8', '1:2:3:4:5:6:7:8::', '2001:db8::12345', '1::2::3', '2001:db8::g'],
+    // Colons only. "::" is a valid address and is above.
+    ...[':', ':::', '::::', ':::::::', ':::1', '1:::', ':1::2', '1::2:'],
+    // IPv4 inside IPv6 at a wrong place, out of range or with too many groups.
+    ...['::ffff:192.0.2.256', '::192.0.2.7:1', '192.0.2.7::', '::ffff:192.0.2', 'ffff:192.0.2.7'],
+    ...['1:2:3:4:5:6:7:192.0.2.7', '1:2:3:4:5:6::192.0.2.7'],
+    // Ports, brackets, zones and prefixes.
+    ...['192.0.2.1:443', '[2001:db8::1]', '[2001:db8::1]:443', 'fe80::1%eth0', '192.0.2.0/24'],
+    // Quotes, control characters and other text.
+    ...['192.0.2.1"', '"192.0.2.1"', '192.0.2.1\t', '\x01192.0.2.1', '192.0.2.1\x7f', '::1\x1b[0m'],
+    ...['192.0.2.1 198.51.100.2', '192.0.2.1;', 'unknown', '-'],
+  ];
+  const cases = [
+    ...valid.flatMap((address) => [
+      [address, address],
+      [`192.0.2.9, ${address},2001:db8::9`, `192.0.2.9, ${address},2001:db8::9`],
+    ]),
+    // An invalid entry is dropped with everything before it. What follows it stays.
+    ...invalid.flatMap((text) => [
+      [`192.0.2.9, ${text}, 198.51.100.2`, '198.51.100.2'],
+      [`${text}, 198.51.100.2,2001:db8::9`, '198.51.100.2,2001:db8::9'],
+      [`192.0.2.9, ${text}, x`, '-'],
+      [`192.0.2.9, ${text}`, '-'],
+    ]),
+    ['malicious"xx, 999.999.999.999, dead:beef', '-'],
+    ['malicious"xx, 999.999.999.999, dead:beef, 192.0.2.1', '192.0.2.1'],
+    ['192.0.2.1,', '-'],
+    ['192.0.2.1,,198.51.100.2', '198.51.100.2'],
+  ].map(([sent, logged]) => {
+    // The stub refuses control characters, so nginx answers those requests by itself.
+    const toBff = !/[^ -~]/.test(sent);
+    const path = `${toBff ? '/api/v1/contents' : '/assets'}/${randomUUID()}`;
+    return { sent, logged, toBff, path };
+  });
+  for (const { sent, path } of cases) {
+    expect(await raw(`GET ${path} HTTP/1.1`, { 'X-Forwarded-For': sent }), sent).toBe(404);
+  }
+  const { log, forwarded } = await seen(request);
+  for (const { sent, logged, toBff, path } of cases) {
+    const line = log.split('\n').find((entry) => entry.includes(path))!;
+    expect.soft(/" "([^"]*)" (?:404|-) [\d.]+ (?:[\d.]+|-)$/.exec(line)?.[1], sent).toBe(logged);
+    if (!toBff) continue;
+    const call = forwarded.find(({ url }) => url === path)!;
+    expect.soft(call.headers['x-forwarded-for']).toBe(`${sent}, 127.0.0.1`);
+  }
+});
+
+test('a very long X-Forwarded-For is checked quickly', async ({ request }) => {
+  const fill = (text: string) => text.repeat(Math.floor(8_000 / text.length));
+  const cases = [
+    // The repeated part, the end, and whether every address is kept.
+    ...['::,', '1.1.1.1,', '1:2:3:4:5:6:7:8, ', '::ffff:192.0.2.7, '].flatMap((text) => [
+      { text, end: '::1', kept: true },
+      { text, end: 'x', kept: false },
+    ]),
+    ...['1', ':', '1:', '1.', '::1', ',', ', ', 'x,', '999.999.999.999,', 'dead:beef, '].map(
+      (text) => ({ text, end: 'x', kept: false }),
+    ),
+  ].map((entry) => ({ ...entry, path: `/assets/${randomUUID()}` }));
+  for (const { text, end, path } of cases) {
+    // nginx joins repeated headers, and takes at most four buffers of 8k: three of these fit.
+    const headers = {
+      'X-Forwarded-For': fill(text) + '::1',
+      'x-forwarded-for': fill(text) + '::1',
+      'X-FORWARDED-FOR': fill(text) + end,
+    };
+    const start = performance.now();
+    // The log entry is written before nginx closes the connection.
+    expect(await raw(`GET ${path} HTTP/1.1`, headers), text).toBe(404);
+    expect.soft(performance.now() - start, `${text} ${end}`).toBeLessThan(250);
+  }
+  const { log } = await seen(request);
+  for (const { text, end, kept, path } of cases) {
+    const line = log.split('\n').find((entry) => entry.includes(path))!;
+    const part = fill(text) + '::1';
+    const logged = /" "([^"]*)" - [\d.]+ -$/.exec(line)?.[1];
+    expect.soft(logged, `${text} ${end}`).toBe(kept ? [part, part, part].join(', ') : '-');
+  }
+});
+
 test('web-bff gets the same request with and without a Referer that is not logged', async ({
   request,
 }) => {

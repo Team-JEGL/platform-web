@@ -22,11 +22,34 @@ map $http_referer $logged_referer {
     "~^(?<plain_referer>https?://[A-Za-z0-9.:-]+(?![^/?#])[A-Za-z0-9/._~-]*)" $plain_referer;
 }
 
-# A client can send any text here, so only the addresses at the end are kept. That is the part that
-# the proxies in front of this server add.
+# A client can send any text here, so only the valid IP addresses at the end are kept. That is the
+# part that the proxies in front of this server add. The first block only names the parts:
+# compressed_v6 needs one "::" and at most 7 groups, where a final IPv4 address counts as two.
+# The rest reads the header once from the left: it skips every entry that is not an address, with
+# the addresses before it, and keeps what is left. "*+" and "++" never go back, so a long header
+# stays cheap.
 map $http_x_forwarded_for $logged_forwarded_for {
     default "-";
-    "~(?:^|, ?)(?<plain_addresses>(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|(?=[0-9A-Fa-f]*:)[0-9A-Fa-f:.]{2,45})(?:, ?(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|(?=[0-9A-Fa-f]*:)[0-9A-Fa-f:.]{2,45}))*)$" $plain_addresses;
+    "~(?x)
+        (?(DEFINE)
+            (?<xff_byte> 25[0-5] | 2[0-4][0-9] | 1[0-9][0-9] | [1-9]?[0-9] )
+            (?<xff_v4> (?&xff_byte) (?: \. (?&xff_byte) ){3} )
+            (?<xff_group> [0-9A-Fa-f]{1,4} )
+            (?<xff_full_v6>
+                (?: (?&xff_group) : ){6} (?: (?&xff_group) : (?&xff_group) | (?&xff_v4) ) )
+            (?<xff_compressed_v6>
+                (?! (?: :*+ [0-9A-Fa-f]++ ){8} )
+                (?: (?&xff_group) (?: : (?&xff_group) )*+ )? ::
+                (?: (?&xff_group) (?: : (?&xff_group) )*+ )?
+              | (?! (?: :*+ [0-9A-Fa-f]++ ){7} )
+                (?: (?&xff_group) (?: : (?&xff_group) )*+ )? ::
+                (?: (?&xff_group) : )*+ (?&xff_v4) )
+            (?<xff_address>
+                (?: (?&xff_v4) | (?&xff_full_v6) | (?&xff_compressed_v6) ) (?= , | $ ) )
+        )
+        ^ (?: (?: (?&xff_address) ,[ ]?+ )*+ [^,]*+ ,[ ]?+ )*+
+        (?<plain_addresses> (?&xff_address) (?: ,[ ]?+ (?&xff_address) )*+ ) $
+    " $plain_addresses;
 }
 
 # The image's "main" format with the values above and without the Basic user name, then the
