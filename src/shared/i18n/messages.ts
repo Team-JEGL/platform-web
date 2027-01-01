@@ -125,8 +125,8 @@ const ko = {
   'profile.preferences': '언어와 테마',
   'profile.nickname': '닉네임',
   'profile.nicknameHint':
-    '한글, 영문, 숫자, 밑줄로 2~20자. 바꾸면 30일 동안 다시 바꿀 수 없습니다.',
-  'profile.nicknameInvalid': '한글, 영문, 숫자, 밑줄로 2~20자를 입력해 주세요.',
+    '한글, 영문, 숫자, 밑줄로 2~10자. 바꾸면 30일 동안 다시 바꿀 수 없습니다.',
+  'profile.nicknameInvalid': '한글, 영문, 숫자, 밑줄로 2~10자를 입력해 주세요.',
   'profile.bio': '소개',
   'profile.bioCount': '{count} / 1000자',
   'profile.bioInvalid': '소개는 1000자까지 쓸 수 있습니다.',
@@ -291,8 +291,8 @@ const en: Record<MessageKey, string> = {
   'profile.preferences': 'Language and theme',
   'profile.nickname': 'Nickname',
   'profile.nicknameHint':
-    '2–20 Korean or English letters, digits or underscores. After a change you must wait 30 days.',
-  'profile.nicknameInvalid': 'Enter 2–20 Korean or English letters, digits or underscores.',
+    '2–10 Korean or English letters, digits or underscores. After a change you must wait 30 days.',
+  'profile.nicknameInvalid': 'Enter 2–10 Korean or English letters, digits or underscores.',
   'profile.bio': 'Bio',
   'profile.bioCount': '{count} / 1000',
   'profile.bioInvalid': 'Your bio can have up to 1000 characters.',

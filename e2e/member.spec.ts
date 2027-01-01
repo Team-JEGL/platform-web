@@ -73,14 +73,51 @@ test('content the viewer cannot see is reported as not found', async ({ page }) 
   }
 });
 
+for (const nickname of ['가나', '가나Ab_12345']) {
+  test(`saves a ${nickname.length}-character nickname`, async ({ page }) => {
+    const bff = await mockBff(page, { member: true });
+    await page.goto('/me');
+    await page.getByRole('button', { name: '프로필 편집' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('닉네임').fill(nickname);
+    await dialog.getByRole('button', { name: '저장' }).click();
+    await expect(dialog).toBeHidden();
+    expect(bff.profile.nickname).toBe(nickname);
+  });
+}
+
+test('preserves a legacy nickname when editing only the bio', async ({ page }) => {
+  const bff = await mockBff(page, { member: true });
+  const legacy = 'abcdefghij1234567890';
+  bff.profile.nickname = legacy;
+  await page.goto('/me');
+  const heading = page.getByRole('heading', { name: legacy, exact: true });
+  await expect(heading).toBeVisible();
+  await page.getByRole('button', { name: '프로필 편집' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('닉네임')).toHaveValue(legacy);
+  await dialog.getByLabel('소개').fill('새 소개');
+  const patch = page.waitForRequest(
+    (request) => request.method() === 'PATCH' && request.url().endsWith('/api/v1/me/profile'),
+  );
+  await dialog.getByRole('button', { name: '저장' }).click();
+  expect((await patch).postDataJSON()).toEqual({ bio: '새 소개' });
+  await expect(dialog).toBeHidden();
+  await expect(heading).toBeVisible();
+});
+
 test('edits the profile and handles a conflict without losing input', async ({ page }) => {
   const bff = await mockBff(page, { member: true });
   await page.goto('/me');
   await page.getByRole('button', { name: '프로필 편집' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('닉네임').fill('!');
-  await dialog.getByRole('button', { name: '저장' }).click();
-  await expect(dialog.getByText('2~20자를 입력해 주세요')).toBeVisible();
+  await expect(dialog.getByText('2~10자. 바꾸면')).toBeVisible();
+  for (const invalid of ['가', '가나다라마바사아자차카', '가!']) {
+    await dialog.getByLabel('닉네임').fill(invalid);
+    await dialog.getByRole('button', { name: '저장' }).click();
+    await expect(dialog.getByText('2~10자를 입력해 주세요')).toBeVisible();
+  }
+  expect(bff.calls).not.toContain('PATCH /api/v1/me/profile');
   await dialog.getByLabel('닉네임').fill('새닉네임');
 
   // Another device saves in between.
