@@ -6,7 +6,7 @@ import { useI18n } from '../../shared/i18n/context';
 import type { MessageKey } from '../../shared/i18n/messages';
 import { useUpdateProfile } from './profileQueries';
 
-const NICKNAME = /^[가-힣A-Za-z0-9_]{2,20}$/;
+const NICKNAME = /^[가-힣A-Za-z0-9_]{2,10}$/;
 const BIO_LIMIT = 1000;
 
 function saveError(error: unknown): MessageKey {
